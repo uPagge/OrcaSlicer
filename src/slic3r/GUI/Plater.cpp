@@ -22153,10 +22153,17 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         // Even a single-plate bundle needs it, since its gcode entry is still indexed. The host upload
         // forwards the field and servers that don't use it ignore it. "All plates" points at the
         // current plate — the bundle still carries every plate's gcode.
-        if (use_3mf) {
-            const int plateindex = (plate_idx == PLATE_ALL_IDX ? get_partplate_list().get_curr_plate_index() : resolved_plate_idx) + 1;
-            upload_job.upload_data.extended_info["plateindex"] = std::to_string(plateindex);
+        const int upload_plate_idx = use_3mf && plate_idx == PLATE_ALL_IDX
+            ? get_partplate_list().get_curr_plate_index() : resolved_plate_idx;
+        upload_job.upload_data.plate_index = upload_plate_idx;
+        upload_job.upload_data.project_path = into_u8(get_project_filename(".3mf"));
+        upload_job.upload_data.project_dirty = is_project_dirty();
+        if (upload_plate_idx >= 0) {
+            if (PartPlate* plate = get_partplate_list().get_plate(upload_plate_idx))
+                upload_job.upload_data.plate_name = plate->get_plate_name();
         }
+        if (use_3mf)
+            upload_job.upload_data.extended_info["plateindex"] = std::to_string(upload_plate_idx + 1);
     }
 
     // Show "Is printer clean" dialog for PrusaConnect - Upload and print.

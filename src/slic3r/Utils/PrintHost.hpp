@@ -12,6 +12,7 @@
 #include <wx/string.h>
 
 #include <libslic3r/enum_bitmask.hpp>
+#include <libslic3r/LifecycleEvents.hpp>
 #include "Http.hpp"
 #include <map>
 class wxArrayString;
@@ -34,6 +35,13 @@ struct PrintHostUpload
     bool use_3mf { false };
     boost::filesystem::path source_path;
     boost::filesystem::path upload_path;
+
+    std::string project_path;
+    std::string plate_name;
+    int plate_index = -1;
+    bool project_dirty = false;
+    // The upload implementation calls this during upload() if the host confirms a stored path.
+    std::function<void(UploadFileReceipt)> report_remote_file;
 
     std::string group;
     std::string storage;

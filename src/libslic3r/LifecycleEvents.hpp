@@ -10,7 +10,9 @@
 #include <functional>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -67,6 +69,14 @@ namespace Slic3r
     // Windows macros (wingdi.h) as unqualified names.
     enum class LifecycleEvtCode { Ok, Error, Warn };
 
+    struct UploadFileReceipt
+    {
+        std::string path;
+        std::optional<double> modified;
+        std::optional<uint64_t> size;
+        std::string host;
+    };
+
     struct LifecycleEventContext
     {
         // The primary subject identifier for the event. This is event-specific (for example, a
@@ -101,8 +111,17 @@ namespace Slic3r
         // Plate, object, or volume index when the source uses an index rather than a stable id.
         int index = -1;
 
-        // Aggregate project dirty state for ProjectDirtyChanged.
+        // Aggregate project dirty state for ProjectDirtyChanged and Upload*.
         bool dirty = false;
+
+        // For Upload*, local project and prepared file paths and the selected plate's name.
+        std::string project_path;
+        std::string file_path;
+        std::string plate_name;
+        // The path acknowledged by the print host, when supplied on UploadFinished.
+        std::string remote_path;
+        std::optional<double> remote_modified;
+        std::optional<uint64_t> remote_size;
 
         // Optional host-side cancellation probe. Background slicing and G-code export events set
         // this to the originating Print's cancellation state so dispatch can stop before calling

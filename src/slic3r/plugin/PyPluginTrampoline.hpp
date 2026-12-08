@@ -217,7 +217,13 @@ public:
 
     void on_lifecycle_event(LifecycleEvent event, const LifecycleEventContext& ctx) override
     {
-        ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE, void, Base, on_lifecycle_event, event, ctx);
+        const auto allow_uploaded_file = [&] {
+            if (event == LifecycleEvent::UploadFinished && !ctx.file_path.empty()
+                && !ctx.remote_path.empty()) {
+                ::Slic3r::PluginAuditManager::instance().add_scoped_allowed_root(ctx.file_path, false);
+            }
+        };
+        ORCA_PY_OVERRIDE_AUDITED(allow_uploaded_file, PYBIND11_OVERRIDE, void, Base, on_lifecycle_event, event, ctx);
     }
 };
 

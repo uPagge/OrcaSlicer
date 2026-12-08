@@ -533,7 +533,8 @@ void bind_python_api(pybind11::module_& m)
                       "The old name for ObjectRenamed and PlateRenamed.")
         .def_readonly("device_id", &LifecycleEventContext::device_id,
                       "The target printer's device id for PrintJob* and SendJob* events. PrintStateChanged and\n"
-                      "Device* events carry the device id in name instead.")
+                      "Device* events carry the device id in name instead. Moonraker UploadFinished carries\n"
+                      "the print host origin without credentials if a stored path was acknowledged.")
         .def_readonly("job_id", &LifecycleEventContext::job_id,
                       "The task id for PrintJob* events sent through the multi-printer task queue (source\n"
                       "\"task_manager\").")
@@ -544,9 +545,22 @@ void bind_python_api(pybind11::module_& m)
                       "\"presets\", \"undo_redo\", \"save\" or \"batch\".")
         .def_readonly("index", &LifecycleEventContext::index,
                       "A 0-based index: the plate for Plate* events, the object for ObjectChanged (when known) and\n"
-                      "object renames, and the part within its object for part renames.")
+                      "object renames, the part within its object for part renames, and the selected plate\n"
+                      "for Upload* events when one is known.")
         .def_readonly("dirty", &LifecycleEventContext::dirty,
-                      "For ProjectDirtyChanged, True when the project now has unsaved changes.");
+                      "Whether the project has unsaved changes on ProjectDirtyChanged or when an upload is queued.")
+        .def_readonly("project_path", &LifecycleEventContext::project_path,
+                      "Project path captured when the upload was queued. Empty for an untitled project.")
+        .def_readonly("file_path", &LifecycleEventContext::file_path,
+                      "Local path of the prepared file for Upload* events. The queue removes it after use.")
+        .def_readonly("plate_name", &LifecycleEventContext::plate_name,
+                      "Name of the selected plate captured when the upload was queued.")
+        .def_readonly("remote_path", &LifecycleEventContext::remote_path,
+                      "Path acknowledged by the print host on UploadFinished, when the host provided one.")
+        .def_readonly("remote_modified", &LifecycleEventContext::remote_modified,
+                      "Modification time in Unix seconds returned by the print host, or None.")
+        .def_readonly("remote_size", &LifecycleEventContext::remote_size,
+                      "Byte count returned by the print host, or None.");
 
     py::class_<PluginContext>(m, "PluginContext",
                               "Holds the OrcaSlicer version. No OrcaSlicer call passes one to a plugin; slicing steps\n"
