@@ -456,14 +456,20 @@ void PrintHostJobQueue::priv::remove_source()
 bool PrintHostJobQueue::upload_job(PrintHostJob &job, PrintHost::ProgressFn progress_fn, PrintHost::ErrorFn error_fn, PrintHost::InfoFn info_fn)
 {
     // Captured before upload_data is moved into upload() below.
-    const std::string upload_filename = job.upload_data.source_path.filename().string();
-
-    {
-        LifecycleEventContext ctx;
-        ctx.name = upload_filename;
-        ctx.code = LifecycleEvtCode::Ok;
-        fire_lifecycle_event(LifecycleEvent::UploadStarted, ctx);
-    }
+    LifecycleEventContext ctx;
+    ctx.name = job.upload_data.source_path.filename().string();
+    ctx.file_path = job.upload_data.source_path.string();
+    ctx.project_path = job.upload_data.project_path;
+    ctx.plate_name = job.upload_data.plate_name;
+    ctx.dirty = job.upload_data.project_dirty;
+    ctx.index = job.upload_data.plate_index;
+    fire_lifecycle_event(LifecycleEvent::UploadStarted, ctx);
+    job.upload_data.report_remote_file = [&ctx](UploadFileReceipt receipt) {
+        ctx.remote_path = std::move(receipt.path);
+        ctx.remote_modified = receipt.modified;
+        ctx.remote_size = receipt.size;
+        ctx.device_id = std::move(receipt.host);
+    };
 
     bool success = false;
     std::string error;
@@ -475,13 +481,9 @@ bool PrintHostJobQueue::upload_job(PrintHostJob &job, PrintHost::ProgressFn prog
         error_fn(error);
     }
 
-    {
-        LifecycleEventContext ctx;
-        ctx.name  = upload_filename;
-        ctx.code  = success ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
-        ctx.msg   = error;
-        fire_lifecycle_event(LifecycleEvent::UploadFinished, ctx);
-    }
+    ctx.code = success ? LifecycleEvtCode::Ok : LifecycleEvtCode::Error;
+    ctx.msg = error;
+    fire_lifecycle_event(LifecycleEvent::UploadFinished, ctx);
 
     return success;
 }

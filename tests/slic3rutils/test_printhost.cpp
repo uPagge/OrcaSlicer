@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -51,23 +52,48 @@ public:
     bool upload(PrintHostUpload, ProgressFn, ErrorFn, InfoFn) const override { throw std::runtime_error("reply could not be read"); }
 };
 
+class ConfirmingPrintHost : public TestPrintHost
+{
+public:
+    bool upload(PrintHostUpload upload, ProgressFn, ErrorFn, InfoFn) const override
+    {
+        if (upload.report_remote_file)
+            upload.report_remote_file({"prints/confirmed.gcode.3mf", 1700000000.25, 420, "http://printer.example:7125"});
+        return true;
+    }
+};
+
 struct UploadEvents
 {
     std::vector<LifecycleEvent>   events;
     std::vector<LifecycleEvtCode> codes;
+    std::vector<int>              plate_indices;
+    std::vector<std::string>      file_paths;
+    std::vector<std::string>      project_paths;
+    std::vector<std::string>      remote_paths;
+    std::vector<std::optional<double>> remote_modified;
+    std::vector<std::optional<uint64_t>> remote_sizes;
     std::vector<std::string>      errors;
     bool                          uploaded{false};
 
-    explicit UploadEvents(std::unique_ptr<PrintHost> host)
+    explicit UploadEvents(std::unique_ptr<PrintHost> host, PrintHostUpload upload_data = {})
     {
         set_lifecycle_hook_fn([this](LifecycleEvent event, const LifecycleEventContext& ctx) {
             events.push_back(event);
             codes.push_back(ctx.code);
+            plate_indices.push_back(ctx.index);
+            file_paths.push_back(ctx.file_path);
+            project_paths.push_back(ctx.project_path);
+            remote_paths.push_back(ctx.remote_path);
+            remote_modified.push_back(ctx.remote_modified);
+            remote_sizes.push_back(ctx.remote_size);
         });
 
         PrintHostJob job;
-        job.printhost               = std::move(host);
-        job.upload_data.source_path = "plate.gcode";
+        job.printhost   = std::move(host);
+        job.upload_data = std::move(upload_data);
+        if (job.upload_data.source_path.empty())
+            job.upload_data.source_path = "plate.gcode";
         try {
             uploaded = PrintHostJobQueue::upload_job(job, [](Http::Progress, bool&) {},
                                                      [this](wxString error) { errors.push_back(error.ToStdString()); },
@@ -385,6 +411,43 @@ TEST_CASE("A successful upload finishes without an error", "[PrintHost][Lifecycl
     CHECK(run.errors.empty());
     CHECK(run.events == std::vector<LifecycleEvent>{LifecycleEvent::UploadStarted, LifecycleEvent::UploadFinished});
     CHECK(run.codes == std::vector<LifecycleEvtCode>{LifecycleEvtCode::Ok, LifecycleEvtCode::Ok});
+}
+
+TEST_CASE("Upload events identify the selected plate of a sliced 3MF", "[PrintHost][LifecycleEvents]")
+{
+    PrintHostUpload upload_data;
+    upload_data.use_3mf = true;
+    upload_data.source_path = "test.gcode.3mf";
+    upload_data.plate_index = 2;
+    UploadEvents run(std::make_unique<TestPrintHost>(), std::move(upload_data));
+
+    REQUIRE(run.uploaded);
+    CHECK(run.plate_indices == std::vector<int>{2, 2});
+}
+
+TEST_CASE("Upload events carry the queued project and prepared file", "[PrintHost][LifecycleEvents]")
+{
+    PrintHostUpload upload_data;
+    upload_data.source_path = "prepared.gcode.3mf";
+    upload_data.project_path = "project.3mf";
+    UploadEvents run(std::make_unique<TestPrintHost>(), std::move(upload_data));
+
+    REQUIRE(run.uploaded);
+    CHECK(run.file_paths == std::vector<std::string>{"prepared.gcode.3mf", "prepared.gcode.3mf"});
+    CHECK(run.project_paths == std::vector<std::string>{"project.3mf", "project.3mf"});
+    CHECK(run.remote_paths == std::vector<std::string>{"", ""});
+}
+
+TEST_CASE("The finished upload reports the path confirmed by the host", "[PrintHost][LifecycleEvents]")
+{
+    PrintHostUpload upload_data;
+    upload_data.upload_path = "requested.gcode.3mf";
+    UploadEvents run(std::make_unique<ConfirmingPrintHost>(), std::move(upload_data));
+
+    REQUIRE(run.uploaded);
+    CHECK(run.remote_paths == std::vector<std::string>{"", "prints/confirmed.gcode.3mf"});
+    CHECK(run.remote_modified == std::vector<std::optional<double>>{std::nullopt, 1700000000.25});
+    CHECK(run.remote_sizes == std::vector<std::optional<uint64_t>>{std::nullopt, 420});
 }
 
 TEST_CASE("A print host is tested only with an address and a test of its kind", "[PrintHost]")

@@ -242,6 +242,7 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
     std::string url = make_url("server/files/upload");
     bool result = true;
     std::string uploaded_path;
+    UploadFileReceipt receipt;
     bool moonraker_started_print = false;
 
     //ORCA: gcode inside a .gcode.3mf is index-coded (Metadata/plate_<N>.gcode), so the upload names the
@@ -281,8 +282,15 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
                 //      that string to /printer/print/start so any server-side renaming (.ufp stored as
                 //      .gcode, surrounding whitespace and leading slashes stripped) is respected.
                 const auto stored_path = ptree.get_optional<std::string>("item.path");
-                if (stored_path) {
+                if (stored_path && !stored_path->empty()) {
                     uploaded_path = *stored_path;
+                    if (ptree.get<std::string>("item.root", "gcodes") == "gcodes") {
+                        receipt.path = *stored_path;
+                        if (const auto modified = ptree.get_optional<double>("item.modified"))
+                            receipt.modified = *modified;
+                        if (const auto size = ptree.get_optional<uint64_t>("item.size"))
+                            receipt.size = *size;
+                    }
                 } else {
                     //ORCA: fallback if the server response omits item.path (older Moonraker, or
                     //      a buddy-fork that returns a slimmer envelope). Use the original filename.
@@ -320,6 +328,14 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
 
     if (!result)
         return false;
+
+    if (!receipt.path.empty() && upload_data.report_remote_file) {
+        const std::string authority = Http::get_host_header_value(m_host);
+        if (!authority.empty() && authority.find_first_not_of(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]") == std::string::npos)
+            receipt.host = (m_host.rfind("https://", 0) == 0 ? "https://" : "http://") + authority;
+        upload_data.report_remote_file(std::move(receipt));
+    }
 
     // Fallback only when Moonraker neither started nor queued the print. If the
     // printer cannot start it, the error from this request is what the user sees.
