@@ -2,6 +2,7 @@
 #define BBS_3MF_hpp_
 
 #include "../GCode/ThumbnailData.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/Semver.hpp"
@@ -212,6 +213,9 @@ const int IMPORT_STAGE_MAX              = 13;
 typedef std::function<void(int import_stage, int current, int total, bool& cancel)> Import3mfProgressFn;
 
 typedef std::vector<PlateData*> PlateDataPtrs;
+
+// Centres in archive coordinates. No layout is safe unless each instance belongs to exactly one plate.
+std::optional<std::vector<Vec3d>> geometry_plate_centres(const Model& model, const PlateDataPtrs& plates, size_t available, const Vec2d& bed_size);
 
 typedef std::map<int, PlateData*> PlateDataMaps;
 

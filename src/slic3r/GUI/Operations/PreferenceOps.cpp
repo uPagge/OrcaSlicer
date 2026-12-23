@@ -245,6 +245,8 @@ std::vector<Preference> build_table()
               {OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK, L("Always Ask")},
               {OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY, L("Load Geometry Only")}},
              {L("Should printer/filament/process settings be loaded when opening a 3MF file?")});
+    t.checkbox("keep_3mf_geometry_plates", L("Keep plates when importing 3MF geometry"),
+               {L("Center each plate's objects together on a separate plate without loading the project's printer, filament or process settings.")});
     // The checkbox and the period's field share a row.
     t.checkbox("backup_switch", L("Auto backup"), {L("Backup your project periodically to help with restoring from an occasional crash.")})
         .own_row = true;

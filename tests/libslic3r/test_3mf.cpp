@@ -3232,3 +3232,33 @@ TEST_CASE("Geometry import retains every copy on its named plate without loading
     CHECK_FALSE(config.has("layer_height"));
     CHECK(presets.empty());
 }
+
+TEST_CASE("Plate centres include all copies and reject ambiguous layouts", "[3mf][Regression]")
+{
+    Model model;
+    auto* object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    for (double x : {0., 400., 650.})
+        object->add_instance()->set_offset(Vec3d(x, 0., 0.));
+    PlateData first, second;
+    first.objects_and_instances = {{0, 0}, {0, 1}};
+    second.objects_and_instances = {{0, 2}};
+    PlateDataPtrs plates{&first, &second};
+
+    const auto centres = geometry_plate_centres(model, plates, 2, Vec2d(500., 500.));
+    REQUIRE(centres);
+    REQUIRE(centres->size() == 2);
+    const double x = object->instance_bounding_box(0).center().x();
+    CHECK_THAT(centres->at(0).x(), Catch::Matchers::WithinAbs(x + 200., 1e-6));
+    CHECK_THAT(centres->at(1).x(), Catch::Matchers::WithinAbs(x + 650., 1e-6));
+    CHECK_FALSE(geometry_plate_centres(model, plates, 1, Vec2d(500., 500.)));
+    CHECK_FALSE(geometry_plate_centres(model, plates, 2, Vec2d(256., 256.)));
+    second.objects_and_instances.emplace_back(-1, 0);
+    CHECK_FALSE(geometry_plate_centres(model, plates, 2, Vec2d(500., 500.)));
+    for (int invalid : {-1, 0, 3}) {
+        second.objects_and_instances = {{0, invalid}};
+        CHECK_FALSE(geometry_plate_centres(model, plates, 2, Vec2d(500., 500.)));
+    }
+    second.objects_and_instances.clear();
+    CHECK_FALSE(geometry_plate_centres(model, plates, 2, Vec2d(500., 500.)));
+}

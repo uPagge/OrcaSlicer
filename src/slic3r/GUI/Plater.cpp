@@ -9657,6 +9657,24 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         }
     }
 
+    // Validate before adding material slots or changing an existing project.
+    int first_import_plate = partplate_list.get_plate_count();
+    std::optional<std::vector<Vec3d>> plate_centres;
+    const bool keep_plates = stage_geometry && staged_files.size() == 1 && staged_files.front()->format == "3mf" &&
+                             staged_files.front()->plates.size() > 1 && wxGetApp().app_config->get_bool("keep_3mf_geometry_plates");
+    if (keep_plates) {
+        PartPlate* initial = partplate_list.get_plate(0);
+        if (first_import_plate == 1 && model.objects.empty() && initial->get_plate_name().empty() && !initial->is_locked())
+            first_import_plate = 0;
+        auto& file = *staged_files.front();
+        if (file.model.removed_objects_with_zero_volume() == 0)
+            plate_centres = geometry_plate_centres(file.model, file.plates, PartPlateList::MAX_PLATES_COUNT - first_import_plate,
+                                                   initial->get_size());
+        if (!plate_centres) {
+            GUI::show_error(q, _L("Cannot keep the plate layout. Check the plate limit, object assignments and bed size."));
+            return empty_result;
+        }
+    }
     // The new import dialogs and the staged reading are done: a deferred project replacement starts here.
     if (before_publish) {
         // Only a CAD 3MF defers the replacement, and it always takes the staged path.
@@ -10548,7 +10566,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             auto convert_from_imperial_units = [](Model &model, bool only_small_volumes) { model.convert_from_imperial_units(only_small_volumes); };
 
             // BBS: add load_old_project logic
-            if ((!is_project_file) && (!load_old_project)) {
+            if (!is_project_file && !load_old_project && !keep_plates) {
                 // if (!is_project_file) {
                 if (int deleted_objects = model.removed_objects_with_zero_volume(); deleted_objects > 0) {
                     MessageDialog(q, _L("Objects with zero volume removed"), _L("The volume of the object is zero"), wxICON_INFORMATION | wxOK).ShowModal();
@@ -10609,7 +10627,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
              const bool has_excluded_bodies = amf_assembly && std::any_of(model.objects.begin(), model.objects.end(), [](const ModelObject* object) {
                  return std::any_of(object->instances.begin(), object->instances.end(), [](const ModelInstance* instance) { return !instance->printable; });
              });
-             if (!is_project_file && !has_excluded_bodies && model.looks_like_multipart_object()) {
+             if (!keep_plates && !is_project_file && !has_excluded_bodies && model.looks_like_multipart_object()) {
                MessageDialog msg_dlg(q, _L("This file contains several objects positioned at multiple heights.\nInstead of considering them as multiple objects, should the file be loaded as a single object with multiple parts\?") + "\n",
                     _L("Multi-part object detected"), wxICON_WARNING | wxYES | wxNO);
                 if (msg_dlg.ShowModal() == wxID_YES) {
@@ -10671,8 +10689,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 
         if (one_by_one) {
             // BBS: add load_old_project logic
-            if (type_3mf && !is_project_file && !load_old_project)
-                // if (type_3mf && !is_project_file)
+            if (type_3mf && !is_project_file && !load_old_project && !keep_plates)
                 model.center_instances_around_point(this->bed.build_volume().bed_center());
             // BBS: add auxiliary files logic
             // BBS: backup & restore
@@ -10713,9 +10730,34 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", before load_model_objects, count %1%")%model.objects.size();
+            if (keep_plates) {
+                const auto& plates = parsed_file.plates;
+                // Growing the grid can move earlier plates. Get centres only after the final reflow.
+                const int end = first_import_plate + static_cast<int>(plates.size());
+                for (int n = partplate_list.get_plate_count(); n < end; ++n) {
+                    if (partplate_list.create_plate() < 0) {
+                        q->skip_thumbnail_invalid = false;
+                        GUI::show_error(q, _L("Cannot create another plate."));
+                        return empty_result;
+                    }
+                }
+                for (size_t index = 0; index < plates.size(); ++index) {
+                    PartPlate* destination = partplate_list.get_plate(first_import_plate + static_cast<int>(index));
+                    destination->set_plate_name(plates[index]->plate_name);
+                    Vec3d shift = destination->get_center_origin() - plate_centres->at(index);
+                    shift.z() = 0.;
+                    for (const auto& [object, instance] : plates[index]->objects_and_instances)
+                        model.objects[object]->translate_instance(instance, shift);
+                }
+            }
             auto loaded_idxs = load_model_objects(model.objects, is_project_file, false, true,
                 stage_geometry ? &import_display_options : nullptr);
             obj_idxs.insert(obj_idxs.end(), loaded_idxs.begin(), loaded_idxs.end());
+
+            if (keep_plates) {
+                partplate_list.reload_all_objects();
+                sidebar->obj_list()->reload_all_plates();
+            }
 
             // load_model_objects only transfers ModelObjects; carry the Model-level CAD recipe
             // onto the plater model so the Design tab can rehydrate the editable feature tree on

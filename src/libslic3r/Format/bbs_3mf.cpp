@@ -2,6 +2,7 @@
 #include "../Exception.hpp"
 #include "../IMEXHelpers.hpp"
 #include "../Model.hpp"
+#include "../BoundingBox.hpp"
 #include "../Preset.hpp"
 #include "../Utils.hpp"
 #include "../LocalesUtils.hpp"
@@ -743,6 +744,39 @@ namespace Slic3r {
 bool is_published_3mf_flag(const std::string &value)
 {
     return value == "1";
+}
+
+std::optional<std::vector<Vec3d>> geometry_plate_centres(const Model& model, const PlateDataPtrs& plates, size_t available, const Vec2d& bed_size)
+{
+    if (plates.size() > available)
+        return std::nullopt;
+
+    std::set<std::pair<int, int>> seen;
+    std::vector<Vec3d> centres;
+    for (const PlateData* plate : plates) {
+        BoundingBoxf3 bounds;
+        for (const auto& [object, instance] : plate->objects_and_instances) {
+            if (object < 0 || size_t(object) >= model.objects.size() || instance < 0 ||
+                size_t(instance) >= model.objects[object]->instances.size() || !seen.emplace(object, instance).second)
+                return std::nullopt;
+            bounds.merge(model.objects[object]->instance_bounding_box(instance));
+        }
+        if (plate->objects_and_instances.empty())
+            centres.emplace_back(Vec3d::Zero());
+        else {
+            // Orca assigns instances by intersection. An oversized group could silently spill onto another plate.
+            if (!bounds.defined || !bounds.size().allFinite() || bounds.size().x() > bed_size.x() + EPSILON ||
+                bounds.size().y() > bed_size.y() + EPSILON)
+                return std::nullopt;
+            centres.push_back(bounds.center());
+        }
+    }
+    size_t count = 0;
+    for (const ModelObject* object : model.objects)
+        count += object->instances.size();
+    if (count != seen.size() || count == 0)
+        return std::nullopt;
+    return centres;
 }
 
 void PlateData::parse_filament_info(GCodeProcessorResult *result)
@@ -2502,12 +2536,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (!m_load_config) {
                 for (const auto& [id, instance] : it->second->objects_and_instances) {
                     const auto path = m_index_paths.find(id);
-                    if (path == m_index_paths.end())
-                        continue;
-                    const auto object = m_objects.find(Id{path->second, id});
-                    if (object == m_objects.end())
-                        continue;
-                    current_plate_data->objects_and_instances.emplace_back(object->second, instance);
+                    const auto object = path == m_index_paths.end() ? m_objects.end() : m_objects.find(Id{path->second, id});
+                    // Keep unresolved references visible to the layout validator, even with complete coverage otherwise.
+                    current_plate_data->objects_and_instances.emplace_back(object == m_objects.end() ? -1 : object->second, instance);
                 }
             }
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
@@ -5053,6 +5084,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             add_error("_handle_end_config_plater_instance: don't find plate created before");
             return false;
         }
+        // obj_inst_map stores only one copy per object. Keep every pair for geometry imports.
+        if (!m_load_config)
+            m_curr_plater->objects_and_instances.emplace_back(m_curr_instance.object_id, m_curr_instance.instance_id);
         if ((m_curr_instance.object_id == -1) || (m_curr_instance.instance_id == -1))
         {
             //add_error("invalid object id/instance id");
@@ -5063,9 +5097,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
 
         m_curr_plater->obj_inst_map.emplace(m_curr_instance.object_id, std::make_pair(m_curr_instance.instance_id, m_curr_instance.identify_id));
-        // obj_inst_map stores only one copy per object. Keep every pair for geometry imports.
-        if (!m_load_config)
-            m_curr_plater->objects_and_instances.emplace_back(m_curr_instance.object_id, m_curr_instance.instance_id);
         m_curr_instance.object_id = m_curr_instance.instance_id = -1;
         m_curr_instance.identify_id = 0;
         return true;
