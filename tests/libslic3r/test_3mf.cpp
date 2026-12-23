@@ -3183,3 +3183,52 @@ TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[
     CHECK(stored_object_name(Machine::from_bambu_flag(false)) == "Cube_id_0_copy_0");
     CHECK(stored_object_name(Machine::from_bambu_flag(true)) == "Cube");
 }
+
+TEST_CASE("Geometry import retains every copy on its named plate without loading presets", "[3mf][Regression]")
+{
+    ScopedTemporaryDir  backup("orca_layout_source");
+    ScopedTemporaryDir  target("orca_layout_target");
+    ScopedTemporaryFile file(".3mf");
+    const std::string   path = file.string();
+    Model               source;
+    source.set_backup_path(backup.string());
+    ModelObject* object = source.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    for (double x : {10., 30., 320.})
+        object->add_instance()->set_offset(Vec3d(x, 10., 0.));
+
+    PlateData first, second;
+    first.plate_index = 0;
+    first.plate_name = "Pair";
+    first.objects_and_instances = {{0, 0}, {0, 1}};
+    second.plate_index = 1;
+    second.plate_name = "Single";
+    second.objects_and_instances = {{0, 2}};
+    DynamicPrintConfig settings = DynamicPrintConfig::full_print_config();
+    StoreParams params;
+    params.path = path.c_str();
+    params.model = &source;
+    params.config = &settings;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    params.plate_data_list = {&first, &second};
+    REQUIRE(store_bbs_3mf(params));
+
+    Model model;
+    model.set_backup_path(target.string());
+    DynamicPrintConfig config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    ScopeGuard cleanup([&] { release_PlateData_list(plates); });
+    bool bbl = false, orca = false;
+    Semver version;
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets,
+                         &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel));
+    REQUIRE(plates.size() == 2);
+    CHECK(plates[0]->plate_name == first.plate_name);
+    CHECK(plates[1]->plate_name == second.plate_name);
+    CHECK(plates[0]->objects_and_instances == first.objects_and_instances);
+    CHECK(plates[1]->objects_and_instances == second.objects_and_instances);
+    CHECK_FALSE(config.has("layer_height"));
+    CHECK(presets.empty());
+}

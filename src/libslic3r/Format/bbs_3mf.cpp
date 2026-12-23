@@ -2498,6 +2498,18 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate_data_list[it->first-1]->config = it->second->config;
 
             current_plate_data = plate_data_list[it->first - 1];
+            // Archive object IDs need not match the order of the model's objects.
+            if (!m_load_config) {
+                for (const auto& [id, instance] : it->second->objects_and_instances) {
+                    const auto path = m_index_paths.find(id);
+                    if (path == m_index_paths.end())
+                        continue;
+                    const auto object = m_objects.find(Id{path->second, id});
+                    if (object == m_objects.end())
+                        continue;
+                    current_plate_data->objects_and_instances.emplace_back(object->second, instance);
+                }
+            }
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", top_thumbnail_file=%1%, pick_thumbnail_file=%2%")%plate_data_list[it->first-1]->top_file %plate_data_list[it->first-1]->pick_file;
             it++;
@@ -5051,6 +5063,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
 
         m_curr_plater->obj_inst_map.emplace(m_curr_instance.object_id, std::make_pair(m_curr_instance.instance_id, m_curr_instance.identify_id));
+        // obj_inst_map stores only one copy per object. Keep every pair for geometry imports.
+        if (!m_load_config)
+            m_curr_plater->objects_and_instances.emplace_back(m_curr_instance.object_id, m_curr_instance.instance_id);
         m_curr_instance.object_id = m_curr_instance.instance_id = -1;
         m_curr_instance.identify_id = 0;
         return true;
