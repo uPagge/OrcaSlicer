@@ -1,0 +1,24 @@
+name: 3MF geometry plates macOS arm64
+
+on:
+  push:
+    branches: [ci/geometry-plate-layout]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build_check_cache.yml
+    with:
+      os: macos-15
+      arch: arm64
+
+  tests:
+    needs: build
+    uses: ./.github/workflows/unit_tests.yml
+    with:
+      os: macos-15
+      artifact: ${{ github.sha }}-tests-macos-arm64
+      test-dir: build/arm64/tests
